@@ -101,7 +101,7 @@ private struct LibraryPresenters: ViewModifier {
                 case .failure: model.show("Impossibile salvare il backup")
                 }
             }
-            .fullScreenCover(item: openNote, onDismiss: { model.reload() }) { o in
+            .fullScreenCover(item: openNote, onDismiss: { model.reload(); LibraryHooks.editorClosed?() }) { o in
                 EditorScreen(noteID: o.id)
             }
     }

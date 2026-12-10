@@ -27,6 +27,10 @@ enum Glue {
             return urls
         }
         LibraryHooks.scanView = { folder, done in AnyView(ScanToNoteView(folder: folder, done: done)) }
+        // Google Drive: sezione delle impostazioni e backup automatico dopo aver chiuso una nota
+        LibraryHooks.driveSettings = { reload in AnyView(DriveSettingsSection(notesChanged: reload)) }
+        LibraryHooks.editorClosed = { DriveScheduler.shared.noteClosed() }
+        DriveScheduler.shared.install()
         // studio: assistente, indice della scrittura e assistente dall'editor
         StudyGlue.install()
         EditorHooks.studyView = { id, page in AnyView(StudyView(noteId: id, page: page)) }

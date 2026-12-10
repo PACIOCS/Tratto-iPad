@@ -278,7 +278,8 @@ extension CanvasView {
     /// Appena si tocca l'ultima pagina (per scrivere, disegnare o mettere testo) ne aggiunge subito una uguale sotto.
     func ensureNextPage(_ pi: Int) {
         guard let note, !note.whiteboard, !note.hasPdf, autoAddPages, pi == pages.count - 1 else { return }
-        note.pages?.append(pages[pi].blankLike())
+        let nuova = pages[pi].blankLike()
+        note.pages?.append(nuova)
         layoutPages()
         onContentChanged?()
     }
@@ -863,7 +864,8 @@ extension CanvasView {
     func addPageAfter(_ i: Int, _ p: Page) {
         guard let note else { return }
         let before = pages
-        note.pages?.insert(p, at: min(i + 1, pages.count))
+        let dove = min(i + 1, pages.count)
+        note.pages?.insert(p, at: dove)
         pushPages(before)
         scrollToPage(i + 1)
     }
@@ -878,7 +880,8 @@ extension CanvasView {
     func duplicatePage(_ i: Int) {
         guard let note, i >= 0, i < pages.count else { return }
         let before = pages
-        note.pages?.insert(pages[i].deepCopy(), at: i + 1)
+        let copia = pages[i].deepCopy()
+        note.pages?.insert(copia, at: i + 1)
         pushPages(before)
     }
 

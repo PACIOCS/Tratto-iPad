@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Assistente di studio con Gemini (StudyActivity): chat sulla nota con lo storico di tutte le chat, riassunti,
+/// Assistente di studio con Apple Intelligence o Gemini (StudyActivity): chat sulla nota con lo storico di tutte le chat, riassunti,
 /// spiegazioni, schemi, mappe concettuali, flashcard con ripasso, quiz e interrogazioni.
 /// Layout adattivo: dal largo (iPad) il pannello Chat/Flashcard sta a sinistra, altrimenti si apre dal pulsante «list».
 struct StudyView: View {
@@ -148,11 +148,18 @@ struct StudyView: View {
             Text("Cosa vuoi studiare?").font(.tMedium(20)).foregroundColor(LC.ink)
                 .padding(.top, 16).padding(.bottom, 8)
             Text(m.chat.hasNote
-                 ? "Usa gli strumenti qui sotto o fai una domanda: Gemini legge le pagine scelte, anche la scrittura a mano"
+                 ? (StudyEngines.isApple
+                    ? "Usa gli strumenti qui sotto o fai una domanda: Apple Intelligence legge le pagine scelte, anche la scrittura a mano, senza che nulla esca dal dispositivo"
+                    : "Usa gli strumenti qui sotto o fai una domanda: Gemini legge le pagine scelte, anche la scrittura a mano")
                  : "Fai una domanda, oppure scegli una nota in alto per lavorare sui tuoi appunti")
                 .font(.t(14)).foregroundColor(LC.muted).multilineTextAlignment(.center)
                 .frame(maxWidth: 440)
-            if !Gemini.configured {
+            if StudyEngines.needsKey {
+                if StudyEngines.appleAvailable {
+                    Text("Oppure usa Apple Intelligence sul dispositivo, senza chiave: impostazioni dell'assistente › Motore.")
+                        .font(.t(14)).foregroundColor(LC.muted)
+                        .multilineTextAlignment(.center).frame(maxWidth: 440).padding(.top, 16)
+                }
                 Button { m.afterKey = nil; m.sheet = .key } label: {
                     Text("Imposta la chiave API di Gemini").font(.tMedium(14)).foregroundColor(LC.accent)
                         .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 8)

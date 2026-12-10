@@ -35,6 +35,21 @@ struct DockGeometry {
         return max(200, W - 2 * g)
     }
 
+    /// Aggancio della dock ferma: allineamento e margini nel palco. Non dipende dalla grandezza misurata della
+    /// dock, così non esce mai dallo schermo quando cambia altezza (riga delle opzioni aperta o chiusa).
+    func anchor(_ d: Int) -> (Alignment, EdgeInsets) {
+        switch d {
+        case DockSpot.bottom: return (.bottom, EdgeInsets(top: 0, leading: g, bottom: g, trailing: g))
+        case DockSpot.bottomLeft: return (.bottomLeading, EdgeInsets(top: 0, leading: g, bottom: g, trailing: 0))
+        case DockSpot.bottomRight: return (.bottomTrailing, EdgeInsets(top: 0, leading: 0, bottom: g, trailing: g))
+        case DockSpot.left: return (.topLeading, EdgeInsets(top: below, leading: g, bottom: g, trailing: 0))
+        case DockSpot.right: return (.topTrailing, EdgeInsets(top: below, leading: 0, bottom: g, trailing: g))
+        case DockSpot.leftLow: return (.bottomLeading, EdgeInsets(top: below, leading: g, bottom: g, trailing: 0))
+        case DockSpot.rightLow: return (.bottomTrailing, EdgeInsets(top: below, leading: 0, bottom: g, trailing: g))
+        default: return (.top, EdgeInsets(top: cardTop, leading: g, bottom: 0, trailing: g))
+        }
+    }
+
     /// Centro della dock (grande `s`) nel posto d.
     func center(_ d: Int, _ s: CGSize) -> CGPoint {
         let bottomY = H - g - s.height / 2

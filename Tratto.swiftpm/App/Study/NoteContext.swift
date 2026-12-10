@@ -21,7 +21,8 @@ enum NoteContext {
     }
 
     /// Pagine from…to (comprese, da 0).
-    static func render(_ note: Note, from: Int, to: Int) async -> Pages {
+    /// images = false (Apple Intelligence): niente immagini, e tutta la scrittura viene riconosciuta come testo.
+    static func render(_ note: Note, from: Int, to: Int, images: Bool = true) async -> Pages {
         let out = Pages()
         guard let pages = note.pages, !pages.isEmpty else { return out }
         let from = max(0, min(from, pages.count - 1))
@@ -35,12 +36,12 @@ enum NoteContext {
         var fresh = 0
         for i in from...to {
             let p = pages[i]
-            if let jpg = image(note, p, bg)?.jpegData(compressionQuality: 0.78) {
+            if images, let jpg = image(note, p, bg)?.jpegData(compressionQuality: 0.78) {
                 out.jpegBase64.append(jpg.base64EncodedString())
             }
             let pt = p.items.compactMap { ($0 as? TextItem)?.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             if !pt.isEmpty { typed += "[Pagina \(i + 1)]\n" + pt.joined(separator: "\n") + "\n" }
-            let hw = await StudyIndex.handwriting(p, note: note, recognize: fresh < maxFreshRecognition)
+            let hw = await StudyIndex.handwriting(p, note: note, recognize: !images || fresh < maxFreshRecognition)
             if hw.fresh { fresh += 1 }
             if let t = hw.text, !t.isEmpty { ink += "[Pagina \(i + 1)]\n" + t + "\n" }
             await Task.yield()
@@ -96,6 +97,20 @@ enum NoteContext {
         guard let ctx = Renderer.bitmapContext(width: w, height: h) else { return nil }
         CanvasView.renderPage(p, in: ctx, scale: sc, note: note, background: bg, region: a)
         return ctx.makeImage().map { UIImage(cgImage: $0) }
+    }
+
+    /// Materiale in solo testo (per Apple Intelligence): scrittura riconosciuta e caselle di testo, pagina per pagina.
+    static func materialText(note: Note?, title: String, pages: Pages) -> String {
+        let range = pages.from == pages.to ? "la pagina \(pages.from + 1)" : "le pagine da \(pages.from + 1) a \(pages.to + 1)"
+        var s = "Materiale di studio: nota «" + (note?.title ?? title) + "», " + range + "."
+        if pages.inkText.isEmpty && pages.typedText.isEmpty {
+            return s + "\n(Nelle pagine non c'è testo leggibile: forse solo disegni, o la scrittura non è stata riconosciuta.)"
+        }
+        if !pages.inkText.isEmpty {
+            s += "\n\nTesto riconosciuto automaticamente dalla scrittura a mano (può contenere errori di lettura):\n" + pages.inkText
+        }
+        if !pages.typedText.isEmpty { s += "\n\nTesto scritto da tastiera:\n" + pages.typedText }
+        return s
     }
 
     /// Aggiunge le pagine al turno: prima una riga che le descrive, poi le immagini, poi il testo.

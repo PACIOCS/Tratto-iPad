@@ -157,7 +157,7 @@ struct EditorPane: View {
                 .background(GeometryReader { g in Color.clear.preference(key: DockSizeKey.self, value: g.size) })
                 .onPreferenceChange(DockSizeKey.self) { dockSize = $0 }
                 .onPreferenceChange(StripHeightKey.self) { if $0 > 0 { stripH = $0 } }
-                .position(dragPoint ?? geo.center(model.dock, dockSize))
+                .modifier(DockPlacement(drag: dragPoint, anchor: geo.anchor(model.dock)))
 
             SelectionLayer(model: model, live: model.live, size: size)
 
@@ -363,6 +363,22 @@ private struct SelectionLayer: View {
                 .onPreferenceChange(SelBarSizeKey.self) { barSize = $0 }
                 .position(x: x + w / 2, y: y + h / 2)
                 .opacity(barSize == .zero ? 0 : 1)
+        }
+    }
+}
+
+
+/// Dock trascinata: segue il dito. Dock ferma: agganciata ai bordi del palco con allineamento e margini.
+private struct DockPlacement: ViewModifier {
+    let drag: CGPoint?
+    let anchor: (Alignment, EdgeInsets)
+    func body(content: Content) -> some View {
+        if let p = drag {
+            content.position(p)
+        } else {
+            content
+                .padding(anchor.1)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: anchor.0)
         }
     }
 }

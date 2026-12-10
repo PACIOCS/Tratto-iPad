@@ -110,7 +110,7 @@ struct QuizView: View {
         grading = true
         Task {
             do {
-                let r = try await Gemini.generateJSON(StudyTools.gradeRequest(
+                let r = try await StudyEngines.current().generateJSON(StudyTools.gradeRequest(
                     question: q["question"] as? String ?? "", expected: q["answer"] as? String ?? "", given: g))
                 let sc = max(0, min(10, Store.optInt(r, "score", 0)))
                 let ok = r["correct"] as? Bool ?? (sc >= 6)

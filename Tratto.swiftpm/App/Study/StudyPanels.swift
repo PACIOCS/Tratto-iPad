@@ -183,20 +183,44 @@ struct GeminiKeySheet: View {
 
 // MARK: - Impostazioni dell'assistente
 
-/// Impostazioni dell'assistente (sezione «Assistente AI (Gemini)» delle impostazioni di Android).
+/// Impostazioni dell'assistente: motore (Apple Intelligence o Gemini), chiave e modello di Gemini, storico.
 struct StudySettingsView: View {
     @ObservedObject var m: StudyModel
     @Environment(\.dismiss) private var dismiss
     @State private var keySheet = false
     @State private var rev = 0
 
+    /// Riga di scelta del motore, con la spunta su quello in uso.
+    private func engineRow(_ id: String, _ title: String, _ summary: String) -> some View {
+        Button {
+            StudyEngines.choice = id
+            rev += 1
+            m.objectWillChange.send()
+            if id == StudyEngines.gemini && !Gemini.configured { keySheet = true }
+        } label: {
+            SettingsRow(title: title, summary: summary) {
+                if StudyEngines.effectiveId == id { IconView("check", size: 20, color: LC.accent) }
+            }
+        }
+        .buttonStyle(PressStyle(radius: 0))
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    SettingsSection("Assistente AI (Gemini)", first: true) {
+                    SettingsSection("Motore", first: true) {
+                        engineRow(StudyEngines.gemini, "Gemini (chiave API)",
+                                  "Predefinito. Modelli di Google nel cloud: legge anche le immagini delle pagine. "
+                                    + "Basta una chiave gratuita di Google AI Studio: se un modello non è nel piano gratuito si usa da solo un «Flash»")
+                        Divider2()
+                        engineRow(StudyEngines.apple, "Apple Intelligence (sul dispositivo)",
+                                  StudyEngines.appleUnavailableReason
+                                    ?? "Facoltativo. Gratis e senza connessione: nulla esce dal dispositivo. Legge il testo riconosciuto dalla scrittura a mano")
+                    }
+                    SettingsSection("Gemini") {
                         Button { keySheet = true } label: {
-                            SettingsRow(title: "Chiave API", summary: "Gratuita da Google AI Studio, con il tuo account Google",
+                            SettingsRow(title: "Chiave API", summary: "Da Google AI Studio, con il tuo account Google",
                                         value: Gemini.configured ? "Impostata" : "Non impostata", chevron: true)
                         }
                         .buttonStyle(PressStyle(radius: 0))
@@ -206,7 +230,15 @@ struct StudySettingsView: View {
                                         value: Gemini.modelLabel, chevron: true)
                         }
                         .buttonStyle(PressStyle(radius: 0))
-                        Divider2()
+                    }
+                    if Gemini.configured {
+                        Button { Gemini.setApiKey(""); rev += 1; m.objectWillChange.send() } label: {
+                            Text("Rimuovi la chiave da questo dispositivo").font(.t(14)).foregroundColor(LC.danger)
+                                .padding(.horizontal, 16).padding(.top, 16)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    SettingsSection("Storico e privacy") {
                         Button { m.confirmClearAll = true } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -221,16 +253,9 @@ struct StudySettingsView: View {
                         .buttonStyle(PressStyle(radius: 0))
                         Divider2()
                         SettingsRow(title: "Cosa viene inviato",
-                                    summary: "Le pagine scelte della nota (come immagini, con il testo riconosciuto dalla scrittura) "
-                                        + "e i tuoi messaggi vanno all'API Gemini di Google. Con il livello gratuito Google può "
-                                        + "usarli per migliorare i suoi servizi.")
-                    }
-                    if Gemini.configured {
-                        Button { Gemini.setApiKey(""); rev += 1; m.objectWillChange.send() } label: {
-                            Text("Rimuovi la chiave da questo dispositivo").font(.t(14)).foregroundColor(LC.danger)
-                                .padding(.horizontal, 16).padding(.top, 16)
-                        }
-                        .buttonStyle(.plain)
+                                    summary: "Con Apple Intelligence nulla esce dal dispositivo. Con Gemini le pagine scelte della nota "
+                                        + "(come immagini, con il testo riconosciuto dalla scrittura) e i tuoi messaggi vanno all'API "
+                                        + "Gemini di Google; con il livello gratuito Google può usarli per migliorare i suoi servizi.")
                     }
                 }
                 .id(rev)

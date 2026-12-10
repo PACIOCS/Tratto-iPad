@@ -50,6 +50,13 @@ enum LibraryHooks {
     /// Schermata dell'assistente di studio (nascosta finché è nil).
     static var studyView: (() -> AnyView)?
 
+    /// Sezione «Google Drive» delle impostazioni (nascosta finché è nil); `notesChanged` ricarica la libreria
+    /// dopo un ripristino.
+    static var driveSettings: ((_ notesChanged: @escaping () -> Void) -> AnyView)?
+
+    /// L'editor è stato chiuso (per il backup automatico su Drive dopo una modifica).
+    static var editorClosed: (() -> Void)?
+
     /// Nome di un modello: dal Paper se c'è, altrimenti dalla tabella di Templates.name.
     static func name(of t: Int32) -> String {
         if let f = templateName { return f(t) }

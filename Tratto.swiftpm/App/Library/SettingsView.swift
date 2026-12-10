@@ -167,6 +167,9 @@ struct SettingsView: View {
             ToggleRow(title: "Indicizza la scrittura per la ricerca", summary: "Trova le note anche da quello che hai scritto a mano", on: $indexing)
         }
 
+        // Google Drive (cartella Cloud), dove lo mette Android: prima di «Informazioni»
+        if let drive = LibraryHooks.driveSettings { drive { model.reload() } }
+
         SettingsSection("Informazioni") {
             SettingsRow(title: "Versione", value: WhatsNew.versionName)
         }

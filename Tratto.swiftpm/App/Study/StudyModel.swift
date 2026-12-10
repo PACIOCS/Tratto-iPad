@@ -126,8 +126,9 @@ final class StudyModel: ObservableObject {
 
     /// Controlla chiave e avviso privacy, poi esegue.
     func ready(_ r: @escaping () -> Void) {
-        if !Gemini.configured { afterKey = { [weak self] in self?.ready(r) }; sheet = .key; return }
-        if chat.hasNote && !Gemini.privacyAccepted { privacyThen = r; privacyAsk = true; return }
+        if StudyEngines.needsKey { afterKey = { [weak self] in self?.ready(r) }; sheet = .key; return }
+        // con Apple Intelligence nulla esce dal dispositivo: l'avviso serve solo per Gemini
+        if chat.hasNote && !StudyEngines.isApple && !Gemini.privacyAccepted { privacyThen = r; privacyAsk = true; return }
         r()
     }
 
@@ -170,23 +171,27 @@ final class StudyModel: ObservableObject {
             self.work = Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let pages = try await self.contextPages()
-                    let req = Gemini.Request()
+                    let engine = try StudyEngines.current()
+                    let pages = try await self.contextPages(images: engine.acceptsImages)
+                    let req = StudyRequest()
                     req.system = StudyTools.system
+                    if !engine.acceptsImages, let pages {
+                        req.material = NoteContext.materialText(note: self.note, title: self.noteTitle, pages: pages)
+                    }
                     var first = true
                     for m in chat.messages {
                         if m === a || m.error { continue }
                         if m.role == "model" && m.text.isEmpty { continue }
                         if req.turns.isEmpty && !m.isUser { continue }
                         let t = Gemini.Turn(m.role)
-                        if first && m.isUser, let pages { NoteContext.addTo(t, note: self.note, title: self.noteTitle, pages: pages) }
+                        if first && m.isUser && engine.acceptsImages, let pages { NoteContext.addTo(t, note: self.note, title: self.noteTitle, pages: pages) }
                         if m.isUser { first = false }
                         t.text(m.isUser ? m.sent : m.text)
                         req.turns.append(t)
                     }
                     let asked = chat.messages.filter { $0.isUser && !$0.error }.map { $0.sent }
                     req.effort = StudyTools.effortFor(asked, pages: pages?.jpegBase64.count ?? 0)
-                    let full = try await Gemini.stream(req) { soFar in
+                    let full = try await engine.stream(req) { soFar in
                         Task { @MainActor [weak self] in self?.showStreaming(soFar) }
                     }
                     a.text = full.isEmpty ? (Task.isCancelled ? "(interrotto)" : "Nessuna risposta") : full
@@ -243,15 +248,15 @@ final class StudyModel: ObservableObject {
     }
 
     /// Pagine della nota pronte per l'invio (rifatte solo se cambia l'intervallo o la nota).
-    private func contextPages() async throws -> NoteContext.Pages? {
+    private func contextPages(images: Bool) async throws -> NoteContext.Pages? {
         guard chat.hasNote else { return nil }
         if note == nil || note!.id != chat.noteId { note = try await Self.loadNote(chat.noteId) }
         guard let note, let pages = note.pages else { return nil }
         let from = chat.scope == "note" ? 0 : chat.pageFrom
         let to = chat.scope == "note" ? pages.count - 1 : chat.pageTo
-        let key = "\(note.id):\(from):\(to):\(note.modified)"
+        let key = "\(note.id):\(from):\(to):\(note.modified):\(images)"
         if ctxPages == nil || key != ctxKey {
-            let p = await NoteContext.render(note, from: from, to: to)
+            let p = await NoteContext.render(note, from: from, to: to, images: images)
             ctxPages = p
             ctxKey = key
             if p.truncated { toast("Nota lunga: invio le prime \(NoteContext.maxPages) pagine") }
@@ -295,12 +300,16 @@ final class StudyModel: ObservableObject {
             self.work = Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let pages = try await self.contextPages()
+                    let engine = try StudyEngines.current()
+                    let pages = try await self.contextPages(images: engine.acceptsImages)
                     let t = Gemini.Turn("user")
-                    if let pages { NoteContext.addTo(t, note: self.note, title: self.noteTitle, pages: pages) }
+                    if let pages {
+                        if engine.acceptsImages { NoteContext.addTo(t, note: self.note, title: self.noteTitle, pages: pages) }
+                        else { req.material = NoteContext.materialText(note: self.note, title: self.noteTitle, pages: pages) }
+                    }
                     t.text(prompt)
                     req.turns.append(t)
-                    let o = try await Gemini.generateJSON(req)
+                    let o = try await engine.generateJSON(req)
                     try done(o, a)
                     self.finish()
                 } catch {

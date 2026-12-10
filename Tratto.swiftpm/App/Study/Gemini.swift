@@ -42,13 +42,17 @@ struct HTTPError: LocalizedError {
     let code: Int
     let body: String
 
-    var message: String {
-        var msg: String?
-        if let d = body.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-           let e = o["error"] as? [String: Any], let m = e["message"] as? String, !m.isEmpty { msg = m }
-        return "HTTP \(code)" + (msg.map { ": " + $0 } ?? "")
+    private var error: [String: Any]? {
+        guard let d = body.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return o["error"] as? [String: Any]
     }
+    /// Messaggio di Google così com'è (es. "API key not valid…"), "" se manca.
+    var googleMessage: String { (error?["message"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Stato di Google (RESOURCE_EXHAUSTED, PERMISSION_DENIED, FAILED_PRECONDITION…), "" se manca.
+    var status: String { error?["status"] as? String ?? "" }
+    var message: String { "HTTP \(code)" + (googleMessage.isEmpty ? "" : ": " + googleMessage) }
     var errorDescription: String? { message }
+    var lower: String { body.lowercased() }
 }
 
 /// Errore con un messaggio già pronto da mostrare.
@@ -67,7 +71,10 @@ enum Gemini {
     private static var d: UserDefaults { .standard }
 
     static var apiKey: String { Secrets.get("gemini_key") }
-    static func setApiKey(_ k: String) { Secrets.put("gemini_key", k.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    static func setApiKey(_ k: String) {
+        Secrets.put("gemini_key", k.trimmingCharacters(in: .whitespacesAndNewlines))
+        resetBad()
+    }
     static var configured: Bool { !apiKey.isEmpty }
 
     /// Nome completo del modello ("models/…"), "" = automatico.
@@ -153,27 +160,84 @@ enum Gemini {
         return ""
     }
 
-    /// Il modello non è incluso nel piano della chiave (quota zero), oppure non esiste più.
+    /// Problema della chiave o dell'account (non del modello): inutile provare altri modelli.
+    static func keyProblem(_ e: HTTPError) -> Bool {
+        let b = e.lower
+        return b.contains("api_key_invalid") || b.contains("api key not valid") || b.contains("api key expired")
+            || b.contains("user location is not supported") || b.contains("location is not supported")
+            || (e.code == 403 && (b.contains("service_disabled") || b.contains("has not been used in project")))
+            || e.code == 401
+    }
+
+    /// Il modello non è incluso nel piano della chiave (quota zero, fatturazione richiesta), oppure non esiste più.
+    /// Viene ricordato e saltato nelle richieste successive.
     static func unavailable(_ e: HTTPError) -> Bool {
-        let b = e.body.lowercased()
+        if keyProblem(e) { return false }
+        let b = e.lower
         if e.code == 404 { return true }
-        if e.code == 429 && (b.contains("limit: 0") || b.contains("\"limit\": 0") || b.contains("quota_value\": \"0")) { return true }
+        if e.code == 429 && (b.contains("limit: 0") || b.contains("\"limit\": 0") || b.contains("quota_value\": \"0")
+            || b.contains("billing") || b.contains("free_tier") && b.contains("limit: 0")) { return true }
+        if b.contains("billing") || b.contains("paid tier") || b.contains("upgrade your plan") || b.contains("not available on the free tier")
+            || b.contains("free tier is not available") { return true }
+        if e.status == "FAILED_PRECONDITION" { return true }
+        if e.code == 403 && e.status == "PERMISSION_DENIED" { return true }
         return e.code == 400 && (b.contains("not supported") || b.contains("not found") || b.contains("is not available"))
     }
 
     /// Vale la pena riprovare la stessa richiesta con un altro modello.
     private static func tryAnother(_ e: HTTPError) -> Bool {
-        unavailable(e) || e.code == 429 || e.code == 503 || e.code == 500
+        !keyProblem(e) && (unavailable(e) || e.code == 429 || e.code == 503 || e.code == 500 || e.code == 504 || e.code == 403)
+    }
+
+    /// Fra gli errori ricevuti, quello che spiega meglio perché nessun modello ha risposto.
+    private static func worst(_ errs: [HTTPError]) -> HTTPError? {
+        func rank(_ e: HTTPError) -> Int {
+            if keyProblem(e) { return 0 }
+            let b = e.lower
+            if b.contains("billing") || e.status == "FAILED_PRECONDITION" || e.code == 403 { return 1 }
+            if e.code == 429 && !unavailable(e) && (b.contains("perday") || b.contains("per_day") || b.contains("per day")) { return 2 }
+            if e.code == 429 && !unavailable(e) { return 3 }
+            if e.code == 503 || e.code == 500 { return 4 }
+            if unavailable(e) { return 5 }
+            return 6
+        }
+        return errs.min { rank($0) < rank($1) }
     }
 
     private static let lock = NSLock()
     private static var cachedModels: [ModelInfo]?
     private static var cachedFor = ""
-    /// Modelli che con questa chiave non sono disponibili (quota zero): saltati per un giorno.
-    private static var bad = Set<String>()
-    private static var badSince = Date.distantPast
+    /// Modelli che con questa chiave non sono disponibili (quota zero, fatturazione): ricordati per una settimana
+    /// anche dopo la chiusura dell'app, così non si riprovano a ogni richiesta.
+    private static var bad: [String: Double] = loadBad()
+    private static let badDays: Double = 7
 
-    private static func markBad(_ m: String) { locked { _ = bad.insert(m) } }
+    private static func keyTag(_ key: String) -> String { var h = FNV(); h.mix(key); return h.hex }
+
+    private static func loadBad() -> [String: Double] {
+        guard UserDefaults.standard.string(forKey: "gemini_bad_for") == keyTag(Secrets.get("gemini_key")) else { return [:] }
+        let now = Date().timeIntervalSince1970
+        return (UserDefaults.standard.dictionary(forKey: "gemini_bad") as? [String: Double] ?? [:])
+            .filter { now - $0.value < badDays * 86400 }
+    }
+
+    private static func markBad(_ m: String) {
+        let snapshot: [String: Double] = locked { bad[m] = Date().timeIntervalSince1970; return bad }
+        UserDefaults.standard.set(snapshot, forKey: "gemini_bad")
+        UserDefaults.standard.set(keyTag(apiKey), forKey: "gemini_bad_for")
+    }
+
+    private static func resetBadOnly() {
+        locked { bad = [:] }
+        UserDefaults.standard.removeObject(forKey: "gemini_bad")
+    }
+
+    /// Nuova chiave: si dimenticano i modelli esclusi con la precedente.
+    static func resetBad() {
+        locked { bad = [:]; cachedModels = nil; cachedFor = "" }
+        UserDefaults.standard.removeObject(forKey: "gemini_bad")
+        UserDefaults.standard.removeObject(forKey: "gemini_bad_for")
+    }
 
     /// Sezione critica sincrona (utilizzabile anche dalle funzioni async).
     private static func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
@@ -182,16 +246,13 @@ enum Gemini {
         let cached = locked { cachedFor == key ? cachedModels : nil }
         let ms: [ModelInfo]
         if let cached { ms = cached } else { ms = try await listModels(key: key) }
-        locked {
-            cachedModels = ms; cachedFor = key
-            if Date().timeIntervalSince(badSince) > 24 * 3600 { bad.removeAll(); badSince = Date() }
-        }
+        locked { cachedModels = ms; cachedFor = key }
         return ms
     }
 
     /// Il migliore di quel tipo nell'ultima generazione disponibile (versione più alta; stabile prima di anteprima).
     private static func best(_ ms: [ModelInfo], _ kind: String, _ minVersion: Double) -> String? {
-        let bad = locked { self.bad }
+        let bad = locked { Set(self.bad.keys) }
         var pick: String?
         var pv = -1.0
         var pPreview = true
@@ -216,6 +277,7 @@ enum Gemini {
         let ms: [ModelInfo]
         do { ms = try await models(key) } catch {
             if !auto { return [model] }
+            if let h = error as? HTTPError, h.code == 400 || h.code == 401 || h.code == 403 { throw error }
             throw error
         }
         if !auto { out.append(model) }
@@ -228,6 +290,18 @@ enum Gemini {
         if out.isEmpty {
             // nessun modello dell'ultima generazione disponibile: il più recente che c'è
             for k in order { if let b = best(ms, k, 0), !out.contains(b) { out.append(b) } }
+        }
+        // ripiego: i Flash e Flash-Lite più recenti di qualsiasi generazione (inclusi nel piano gratuito)
+        for k in ["flash", "lite"] { if let b = best(ms, k, 0), !out.contains(b) { out.append(b) } }
+        // poi gli altri Flash stabili, dal più recente
+        let others = ms.filter { kind($0.name) == "flash" || kind($0.name) == "lite" }
+            .map { $0.name }.filter { n in !out.contains(n) && !n.contains("preview") && !n.contains("exp") }
+            .sorted { version($0) > version($1) }
+        out += others.prefix(3)
+        let badNow = locked { Set(bad.keys) }
+        if out.allSatisfy({ badNow.contains($0) }) && !out.isEmpty {
+            // tutti esclusi: forse il piano è cambiato, si riprova da capo
+            resetBadOnly()
         }
         if out.isEmpty { throw StudyError("Nessun modello Gemini disponibile per questa chiave") }
         return out
@@ -269,6 +343,9 @@ enum Gemini {
         var temperature: Double = -1
         /// Impegno: sceglie il modello in automatico e quanto ragionare.
         var effort: Effort = .medium
+        /// Materiale della nota in solo testo, per i motori che non leggono le immagini (Apple Intelligence).
+        /// Gemini lo ignora: riceve le pagine come immagini nei turni.
+        var material: String?
 
         /// Corpo per quel modello. Dalla generazione 3 si regola il ragionamento ("thinkingLevel") e si lascia la
         /// temperatura predefinita: abbassarla peggiora le risposte di questi modelli.
@@ -305,7 +382,7 @@ enum Gemini {
         return s
     }
 
-    private static func missingKey() -> StudyError { StudyError("Manca la chiave API di Gemini (Assistente di studio › Impostazioni)") }
+    private static func missingKey() -> StudyError { StudyError("Manca la chiave API di Gemini (impostazioni dell'assistente › Gemini)") }
 
     private static func isThinkingError(_ e: HTTPError) -> Bool { e.code == 400 && e.body.lowercased().contains("thinking") }
 
@@ -314,6 +391,7 @@ enum Gemini {
         let key = apiKey
         if key.isEmpty { throw missingKey() }
         var first: HTTPError?
+        var errs: [HTTPError] = []
         for m in try await candidates(key, req.effort) {
             var thinking = true
             for _ in 0..<2 {
@@ -327,11 +405,12 @@ enum Gemini {
                     if !tryAnother(e) { throw e }
                     if unavailable(e) { markBad(m) }
                     if first == nil { first = e }
+                    errs.append(e)
                     break
                 }
             }
         }
-        throw first ?? StudyError("Gemini non ha risposto")
+        throw worst(errs) ?? StudyError("Gemini non ha risposto")
     }
 
     /// Un modello di riserva ha funzionato: se quello scelto non è proprio disponibile, si passa a questo.
@@ -361,6 +440,7 @@ enum Gemini {
         var queue = try await candidates(key, req.effort)
         var noThinking = Set<String>()
         var first: HTTPError?
+        var errs: [HTTPError] = []
         var bytes: URLSession.AsyncBytes?
         while !queue.isEmpty {
             let m = queue.removeFirst()
@@ -376,8 +456,9 @@ enum Gemini {
             if !tryAnother(e) { throw e }
             if unavailable(e) { markBad(m) }
             if first == nil { first = e }
+            errs.append(e)
         }
-        guard let bytes else { throw first ?? StudyError("Gemini non ha risposto") }
+        guard let bytes else { throw worst(errs) ?? StudyError("Gemini non ha risposto") }
         var all = ""
         do {
             for try await line in bytes.lines {
@@ -430,19 +511,37 @@ enum Gemini {
             }
         }
         if let h = e as? HTTPError {
+            let b = h.lower
+            let g = h.googleMessage.isEmpty ? "" : " (Google: «" + h.googleMessage + "»)"
+            if b.contains("api_key_invalid") || b.contains("api key not valid") || h.code == 401 {
+                return "Chiave API non valida: controllala o creane una nuova su Google AI Studio" + g
+            }
+            if b.contains("api key expired") { return "La chiave API è scaduta: creane una nuova su Google AI Studio" + g }
+            if b.contains("location is not supported") || b.contains("not available in your country") {
+                return "L'API Gemini non è disponibile nel paese da cui ti colleghi" + g
+            }
+            if b.contains("service_disabled") || b.contains("has not been used in project") {
+                return "L'API Gemini non è attiva nel progetto Google della chiave: crea la chiave da Google AI Studio (aistudio.google.com/apikey)" + g
+            }
+            if b.contains("billing") || b.contains("paid tier") || h.status == "FAILED_PRECONDITION" {
+                return "Google chiede la fatturazione per questa chiave o questi modelli e nessun modello gratuito ha risposto. "
+                    + "Crea una chiave gratuita in Google AI Studio (progetto senza fatturazione) oppure scegli Modello › Automatico" + g
+            }
             if h.code == 429 && unavailable(h) {
-                return "Nessun modello Gemini disponibile col piano gratuito di questa chiave: nelle impostazioni dell'assistente › Modello scegline uno «Flash»"
+                return "Nessun modello Gemini disponibile col piano gratuito di questa chiave (quota zero): scegli Modello › Automatico o un modello «Flash»" + g
             }
             if h.code == 429 {
-                let b = h.body.lowercased()
                 if b.contains("perday") || b.contains("per_day") || b.contains("per day") {
-                    return "Hai finito le richieste gratuite di oggi per Gemini: si azzerano domani"
+                    return "Hai finito le richieste gratuite di oggi per Gemini: si azzerano domani" + g
                 }
                 return "Troppe richieste in poco tempo (il piano gratuito di Gemini ha un limite al minuto): riprova tra un minuto"
             }
-            if h.code == 400 && h.message.contains("API key") { return "Chiave API non valida" }
-            if h.code == 403 { return "Accesso negato: " + h.message }
-            return h.message
+            if h.code == 403 { return "Accesso negato dalla chiave API: controlla le limitazioni della chiave in Google AI Studio" + g }
+            if h.code == 503 || h.code == 500 || h.code == 504 {
+                return "Il servizio Gemini è momentaneamente sovraccarico o non disponibile: riprova tra poco" + g
+            }
+            if h.code == 404 { return "Il modello di Gemini scelto non esiste più: scegli Modello › Automatico" + g }
+            return "Errore di Gemini " + h.message
         }
         if let s = e as? StudyError { return s.message }
         let m = e.localizedDescription
