@@ -444,6 +444,8 @@ final class ThumbCache {
 
     /// Filtro della modalità scura delle pagine (CanvasView.invertFilter di Android):
     /// negativo, poi rotazione di tinta per mantenere i colori, poi contrasto ammorbidito.
+    static let ciContext = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+
     static func darkPage(_ img: UIImage) -> UIImage {
         guard let cg = img.cgImage else { return img }
         let inv: [[CGFloat]] = [[-1, 0, 0, 0, 255], [0, -1, 0, 0, 255], [0, 0, -1, 0, 255], [0, 0, 0, 1, 0]]
@@ -458,7 +460,8 @@ final class ThumbCache {
         f.setValue(CIVector(x: m[2][0], y: m[2][1], z: m[2][2], w: m[2][3]), forKey: "inputBVector")
         f.setValue(CIVector(x: m[3][0], y: m[3][1], z: m[3][2], w: m[3][3]), forKey: "inputAVector")
         f.setValue(CIVector(x: m[0][4] / 255, y: m[1][4] / 255, z: m[2][4] / 255, w: m[3][4] / 255), forKey: "inputBiasVector")
-        guard let out = f.outputImage, let res = CIContext().createCGImage(out, from: input.extent) else { return img }
+        // stesso contesto della tela: niente conversione in spazio lineare, altrimenti il nero diventa grigio
+        guard let out = f.outputImage, let res = ThumbCache.ciContext.createCGImage(out, from: input.extent) else { return img }
         return UIImage(cgImage: res, scale: img.scale, orientation: img.imageOrientation)
     }
 

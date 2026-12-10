@@ -318,12 +318,16 @@ extension CanvasView {
             if !hit { continue }
             dirty = dirty.union(inflate(s))
             if eraserMode == .partial {
+                // Taglio preciso: prima si infittiscono i punti (passo pari a una frazione della gomma), così
+                // si toglie solo il pezzo sotto la gomma anche su linee con pochi punti (forme, tratti veloci).
+                let src = s.copy() as! Stroke
+                src.densify(max(0.3, rr / 4))
                 var parts: [Stroke] = []
                 var cur: Stroke?
-                for k in 0..<s.n {
-                    if hypot(s.xs[k] - x, s.ys[k] - y) <= rr { cur = nil; continue }
+                for k in 0..<src.n {
+                    if hypot(src.xs[k] - x, src.ys[k] - y) <= rr { cur = nil; continue }
                     if cur == nil { let c = s.copyProps(); parts.append(c); cur = c }
-                    cur?.add(s.xs[k], s.ys[k], s.ps[k])
+                    cur?.add(src.xs[k], src.ys[k], src.ps[k])
                 }
                 items.remove(at: i)
                 var ins = i
