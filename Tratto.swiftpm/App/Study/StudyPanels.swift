@@ -210,13 +210,13 @@ struct StudySettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     SettingsSection("Motore", first: true) {
-                        engineRow(StudyEngines.gemini, "Gemini (chiave API)",
-                                  "Predefinito. Modelli di Google nel cloud: legge anche le immagini delle pagine. "
-                                    + "Basta una chiave gratuita di Google AI Studio: se un modello non è nel piano gratuito si usa da solo un «Flash»")
-                        Divider2()
                         engineRow(StudyEngines.apple, "Apple Intelligence (sul dispositivo)",
                                   StudyEngines.appleUnavailableReason
-                                    ?? "Facoltativo. Gratis e senza connessione: nulla esce dal dispositivo. Legge il testo riconosciuto dalla scrittura a mano")
+                                    ?? "Predefinito. Gratis e senza connessione: nulla esce dal dispositivo. Legge il testo riconosciuto dalla scrittura a mano")
+                        Divider2()
+                        engineRow(StudyEngines.gemini, "Gemini (chiave API)",
+                                  "Facoltativo. Modelli di Google nel cloud: legge anche le immagini delle pagine. "
+                                    + "Serve una chiave di Google AI Studio; se un modello non è nel tuo piano si usa da solo un «Flash»")
                     }
                     SettingsSection("Gemini") {
                         Button { keySheet = true } label: {

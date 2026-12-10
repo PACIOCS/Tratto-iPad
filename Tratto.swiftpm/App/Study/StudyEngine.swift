@@ -30,7 +30,8 @@ struct GeminiEngine: StudyEngine {
     func generateJSON(_ req: StudyRequest) async throws -> [String: Any] { try await Gemini.generateJSON(req) }
 }
 
-/// Scelta del motore (chiave "study_engine": "" = predefinito Gemini, "apple", "gemini").
+/// Scelta del motore (chiave "study_engine": "" = predefinito, "apple", "gemini").
+/// Predefinito: Apple Intelligence se il dispositivo la supporta, altrimenti Gemini.
 enum StudyEngines {
     static let apple = "apple", gemini = "gemini"
 
@@ -64,12 +65,13 @@ enum StudyEngines {
         #endif
     }
 
-    /// Motore effettivo: Gemini salvo scelta esplicita di Apple Intelligence.
+    /// Motore effettivo: quello scelto; senza scelta Apple Intelligence (gratis, sul dispositivo) se c'è,
+    /// altrimenti Gemini con la chiave.
     static var effectiveId: String {
         switch choice {
         case apple: return apple
         case gemini: return gemini
-        default: return gemini // Gemini è il predefinito; Apple Intelligence si sceglie nelle impostazioni
+        default: return appleAvailable ? apple : gemini
         }
     }
 
