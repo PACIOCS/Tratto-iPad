@@ -81,7 +81,7 @@ enum Gemini {
     static var model: String {
         get {
             // si parte in automatico (come dalla 0.9.3 su Android)
-            if !d.bool(forKey: "gemini_auto_v2") { d.set(true, forKey: "gemini_auto_v2"); d.removeObject(forKey: "gemini_model") }
+            if !d.bool(forKey: "gemini_auto_v3") { d.set(true, forKey: "gemini_auto_v3"); d.removeObject(forKey: "gemini_model") }
             return d.string(forKey: "gemini_model") ?? ""
         }
         set { d.set(newValue, forKey: "gemini_model") }
