@@ -8,7 +8,7 @@ import Foundation
 /// Finché `clientID` è vuoto la sezione Google Drive delle impostazioni dice che non è configurato.
 enum DriveConfig {
     /// Esempio: "1234567890-abcdefg.apps.googleusercontent.com".
-    static let clientID = ""
+    static let clientID = "239342850499-kg6qgef7nbsnhv6qrhg315rt9jo4op9i.apps.googleusercontent.com"
 
     /// Permesso richiesto: solo i file creati da Tratto.
     static let scope = "https://www.googleapis.com/auth/drive.file"
